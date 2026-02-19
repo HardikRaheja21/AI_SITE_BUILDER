@@ -1,15 +1,10 @@
 import {Request, Response} from 'express'
 import prisma from '../lib/prisma.js';
-import openai from '../configs/openai.js';
-
-const AI_MODEL = process.env.AI_MODEL || 'kwaipilot/kat-coder-pro';
-const AI_PROMPT_MAX_TOKENS = Number(process.env.AI_PROMPT_MAX_TOKENS || 500);
-const AI_CODE_MAX_TOKENS = Number(process.env.AI_CODE_MAX_TOKENS || 5000);
+import openai, { AI_MAX_TOKENS_CODE, AI_MAX_TOKENS_ENHANCE, OPENROUTER_MODEL } from '../configs/openai.js';
 
 // Controller Function to Make Revision
 export const makeRevision = async (req: Request, res: Response) => {
     const userId = req.userId;
-    let creditsDebited = false;
 
     try {
         
@@ -53,12 +48,11 @@ export const makeRevision = async (req: Request, res: Response) => {
             where: {id: userId},
             data: {credits: {decrement: 5}}
         })
-        creditsDebited = true;
 
         // Enhance user prompt
         const promptEnhanceResponse = await openai.chat.completions.create({
-            model: AI_MODEL,
-            max_tokens: AI_PROMPT_MAX_TOKENS,
+            model: OPENROUTER_MODEL,
+            max_tokens: AI_MAX_TOKENS_ENHANCE,
             messages: [
                 {
                     role: 'system',
@@ -99,8 +93,8 @@ export const makeRevision = async (req: Request, res: Response) => {
 
         // Generate website code
         const codeGenerationResponse = await openai.chat.completions.create({
-            model: AI_MODEL,
-            max_tokens: AI_CODE_MAX_TOKENS,
+            model: OPENROUTER_MODEL,
+            max_tokens: AI_MAX_TOKENS_CODE,
             messages: [
                 {
                     role: 'system',
@@ -139,7 +133,6 @@ export const makeRevision = async (req: Request, res: Response) => {
             where: {id: userId},
             data: {credits: {increment: 5}}
         })
-        creditsDebited = false;
         return;
         }
 
@@ -174,21 +167,14 @@ export const makeRevision = async (req: Request, res: Response) => {
 
         res.json({message: 'Changes made successfully'})
     } catch (error : any) {
-        if (creditsDebited && userId) {
-            await prisma.user.update({
-                where: {id: userId},
-                data: {credits: {increment: 5}}
-            })
-        }
-        const providerMessage =
-            error?.error?.message ||
-            error?.message ||
-            'Unable to revise website right now. Please try again later.';
-        const statusCode = typeof error?.status === 'number' ? error.status : 500;
+        await prisma.user.update({
+            where: {id: userId},
+            data: {credits: {increment: 5}}
+        })
         console.log(error.code || error.message);
-        if (!res.headersSent) {
-            res.status(statusCode).json({ message: providerMessage });
-        }
+        const status = error?.status === 402 ? 402 : 500;
+        const message = error?.error?.message || error?.message || 'Something went wrong';
+        res.status(status).json({ message });
     }
 }
 

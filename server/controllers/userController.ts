@@ -1,11 +1,7 @@
 import {Request, Response} from 'express'
 import prisma from '../lib/prisma.js';
-import openai from '../configs/openai.js';
+import openai, { AI_MAX_TOKENS_CODE, AI_MAX_TOKENS_ENHANCE, OPENROUTER_MODEL } from '../configs/openai.js';
 import Stripe from 'stripe'
-
-const AI_MODEL = process.env.AI_MODEL || 'kwaipilot/kat-coder-pro';
-const AI_PROMPT_MAX_TOKENS = Number(process.env.AI_PROMPT_MAX_TOKENS || 600);
-const AI_CODE_MAX_TOKENS = Number(process.env.AI_CODE_MAX_TOKENS || 6000);
 
 // Get User Credits
 export const getUserCredits = async (req: Request, res: Response) => {
@@ -29,8 +25,6 @@ export const getUserCredits = async (req: Request, res: Response) => {
 // Controller Function to create New Project
 export const createUserProject = async (req: Request, res: Response) => {
     const userId = req.userId;
-    let creditsDebited = false;
-    let projectIdForError: string | null = null;
     try {
         const { initial_prompt } = req.body;
 
@@ -54,7 +48,6 @@ export const createUserProject = async (req: Request, res: Response) => {
                 userId
             }
         })
-        projectIdForError = project.id;
 
         // Update User's Total Creation
         await prisma.user.update({
@@ -74,14 +67,13 @@ export const createUserProject = async (req: Request, res: Response) => {
             where: {id: userId},
             data: {credits: {decrement: 5}}
         })
-        creditsDebited = true;
 
         res.json({projectId: project.id})
 
         // Enhance user prompt
         const promptEnhanceResponse = await openai.chat.completions.create({
-            model: AI_MODEL,
-            max_tokens: AI_PROMPT_MAX_TOKENS,
+            model: OPENROUTER_MODEL,
+            max_tokens: AI_MAX_TOKENS_ENHANCE,
             messages: [
                 {
                     role: 'system',
@@ -125,8 +117,8 @@ export const createUserProject = async (req: Request, res: Response) => {
 
         // Generate website code
         const codeGenerationResponse = await openai.chat.completions.create({
-            model: AI_MODEL,
-            max_tokens: AI_CODE_MAX_TOKENS,
+            model: OPENROUTER_MODEL,
+            max_tokens: AI_MAX_TOKENS_CODE,
             messages: [
                 {
                     role: 'system',
@@ -177,7 +169,6 @@ export const createUserProject = async (req: Request, res: Response) => {
             where: {id: userId},
             data: {credits: {increment: 5}}
         })
-        creditsDebited = false;
         return;
         }
 
@@ -211,35 +202,22 @@ export const createUserProject = async (req: Request, res: Response) => {
         })
 
     } catch (error : any) {
-        if (creditsDebited && userId) {
-            await prisma.user.update({
-                where: {id: userId},
-                data: {credits: {increment: 5}}
-            })
-        }
-        const providerMessage =
-            error?.error?.message ||
-            error?.message ||
-            'Unable to generate website right now. Please try again later.';
-        const statusCode = typeof error?.status === 'number' ? error.status : 500;
-
-        if (projectIdForError) {
+        if (userId) {
             try {
-                await prisma.conversation.create({
-                    data: {
-                        role: 'assistant',
-                        content: `Generation failed: ${providerMessage}`,
-                        projectId: projectIdForError
-                    }
+                await prisma.user.update({
+                    where: {id: userId},
+                    data: {credits: {increment: 5}}
                 })
-            } catch (conversationError: any) {
-                console.log(conversationError?.message || conversationError);
+            } catch (refundError: any) {
+                console.log(refundError.code || refundError.message);
             }
         }
 
         console.log(error);
         if (!res.headersSent) {
-            res.status(statusCode).json({ message: providerMessage });
+            const status = error?.status === 402 ? 402 : 500;
+            const message = error?.error?.message || error?.message || 'Something went wrong';
+            return res.status(status).json({ message });
         }
     }
 }

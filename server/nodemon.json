@@ -1,0 +1,19 @@
+{
+  "watch": [
+    "server.ts",
+    "controllers",
+    "routes",
+    "middlewares",
+    "lib",
+    "configs",
+    "types"
+  ],
+  "ext": "ts,json",
+  "ignore": [
+    "node_modules/**",
+    "generated/**",
+    "prisma/**",
+    "*.log"
+  ],
+  "delay": "300"
+}
